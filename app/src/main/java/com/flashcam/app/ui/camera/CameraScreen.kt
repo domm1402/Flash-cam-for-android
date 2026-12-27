@@ -94,13 +94,17 @@ fun CameraScreen() {
     }
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) {
-            importPhoto(context, uri, preset, stamp, executor) { savedUri ->
-                shotCount += 1
-                status = "IMPORT SAVED · LOCAL LOOK APPLIED"
-                handleEnhancementRequest(savedUri, preset, cloudConsent, consentAsked, {
+            importPhoto(context, uri, preset, stamp, executor) { savedUri, result ->
+                if (savedUri == null) {
+                    status = result
+                } else {
+                    shotCount += 1
+                    status = "IMPORT SAVED · LOCAL LOOK APPLIED"
+                    handleEnhancementRequest(context, savedUri, preset, cloudConsent, consentAsked, {
                     pendingEnhancementUri = savedUri
                     showConsentDialog = true
-                }) { queued -> status = queued }
+                    }) { queued -> status = queued }
+                }
             }
         }
     }
@@ -234,7 +238,7 @@ fun CameraScreen() {
                                             ContextCompat.getMainExecutor(context).execute {
                                                 shotCount += 1
                                                 status = "SAVED · RETRO LOOK APPLIED"
-                                                handleEnhancementRequest(savedUri, selectedPreset, cloudConsent, consentAsked, {
+                                                handleEnhancementRequest(context, savedUri, selectedPreset, cloudConsent, consentAsked, {
                                                     pendingEnhancementUri = savedUri
                                                     showConsentDialog = true
                                                 }) { queued -> status = queued }
@@ -313,6 +317,7 @@ private fun Setting(title: String, value: String, onClick: () -> Unit) {
 }
 
 private fun handleEnhancementRequest(
+    context: Context,
     uri: Uri,
     selectedPreset: CameraPreset,
     consent: Boolean,
@@ -322,15 +327,14 @@ private fun handleEnhancementRequest(
 ) {
     if (!consentAsked) requestConsent()
     else {
-        enqueueEnhancement(uri, selectedPreset, consent)
+        enqueueEnhancement(context, uri, selectedPreset, consent)
         onQueued(if (consent) "AI ENHANCEMENT QUEUED" else "LOCAL-ONLY PHOTO SAVED")
     }
 }
 
-private fun enqueueEnhancement(uri: Uri, preset: CameraPreset, consent: Boolean) {
+private fun enqueueEnhancement(context: Context, uri: Uri, preset: CameraPreset, consent: Boolean) {
     // The worker reads the saved MediaStore URI; the local edit remains available if cloud
     // processing is declined or the server is not configured.
-    val context = AppContextHolder.context ?: return
     val request = OneTimeWorkRequestBuilder<EnhancementWorker>()
         .setInputData(Data.Builder()
             .putString(EnhancementWorker.KEY_IMAGE_URI, uri.toString())
@@ -342,19 +346,14 @@ private fun enqueueEnhancement(uri: Uri, preset: CameraPreset, consent: Boolean)
     WorkManager.getInstance(context).enqueue(request)
 }
 
-private object AppContextHolder {
-    var context: Context? = null
-}
-
 private fun importPhoto(
     context: Context,
     uri: Uri,
     preset: CameraPreset,
     stamp: Boolean,
     executor: java.util.concurrent.Executor,
-    onSaved: (Uri) -> Unit
+    onResult: (Uri?, String) -> Unit
 ) {
-    AppContextHolder.context = context.applicationContext
     executor.execute {
         try {
             val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
@@ -363,9 +362,9 @@ private fun importPhoto(
             val saved = MediaStorePhotoSaver.save(context, processed, "FlashCam_Import_${System.currentTimeMillis()}.jpg")
             bitmap.recycle()
             processed.recycle()
-            ContextCompat.getMainExecutor(context).execute { onSaved(saved) }
-        } catch (_: Exception) {
-            ContextCompat.getMainExecutor(context).execute { }
+            ContextCompat.getMainExecutor(context).execute { onResult(saved, "IMPORT SAVED") }
+        } catch (error: Exception) {
+            ContextCompat.getMainExecutor(context).execute { onResult(null, "IMPORT FAILED · ${error.localizedMessage ?: "TRY AGAIN"}") }
         }
     }
 }
