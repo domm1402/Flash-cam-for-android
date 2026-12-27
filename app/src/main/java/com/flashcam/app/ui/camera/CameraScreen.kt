@@ -239,6 +239,7 @@ fun CameraScreen() {
                         if (cloudConsent) {
                             cloudConsent = false
                             preferences.edit().putBoolean("cloud_ai_consent", false).apply()
+                            WorkManager.getInstance(context).cancelAllWorkByTag("flashcam-ai")
                         } else {
                             consentAsked = false
                             preferences.edit().putBoolean("cloud_ai_consent_asked", false).apply()
