@@ -40,7 +40,7 @@ app/
 5. On failure/offline, save the local processed image and retain a retryable job.
 
 ### AI service security
-The Android app will call an authenticated HTTPS backend. Provider credentials (including any image API key) must live on the backend, never in the APK. Enhancement should be opt-in/configurable in settings, disclose that images are uploaded, and offer a local-only mode. The default product workflow requested is automatic enhancement for every shot.
+The Android app will call an authenticated HTTPS backend. Provider credentials (including any image API key) must live on the backend, never in the APK. Before cloud enhancement, the app should clearly explain that photos are uploaded and obtain consent. Keep a local-only option available. The requested default workflow is automatic enhancement for every captured shot.
 
 ## Build requirements
 - Android Studio with JDK 17
@@ -48,4 +48,9 @@ The Android app will call an authenticated HTTPS backend. Provider credentials (
 - Android device/emulator with camera support for live capture
 
 ## Current milestone
-Step 1: project foundation, dependencies, manifest and package architecture. Camera UI and capture implementation follow in later milestones.
+- [x] Step 1: project foundation, dependencies, manifest and package architecture.
+- [x] Step 2: retro camera screen, preset selector, flash/date/camera controls, zoom slider and shutter layout.
+- [ ] Step 3: CameraX live preview, real capture, image processing, date stamp and MediaStore saving.
+- [ ] Step 4: gallery import and AI enhancement backend/worker integration.
+
+The Step 2 viewfinder is currently a styled placeholder. It will be replaced by the live CameraX preview in Step 3.
