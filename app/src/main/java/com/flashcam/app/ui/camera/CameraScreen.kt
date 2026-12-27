@@ -1,33 +1,58 @@
 package com.flashcam.app.ui.camera
 
+import android.Manifest
+import android.content.Context
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.view.ViewGroup
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.work.Data
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkManager
+import com.flashcam.app.data.ai.EnhancementWorker
+import com.flashcam.app.data.gallery.MediaStorePhotoSaver
+import com.flashcam.app.data.presets.CameraImageProcessor
 import com.flashcam.app.domain.model.CameraPreset
 import com.flashcam.app.domain.model.FlashMode
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executor
+import java.util.concurrent.Executors
 
 private val Ink = Color(0xFF090A0C)
 private val Panel = Color(0xFF17191D)
-private val PanelRaised = Color(0xFF22252A)
+private val Raised = Color(0xFF22252A)
 private val Cream = Color(0xFFF4F0E7)
 private val Muted = Color(0xFF92969D)
 private val Signal = Color(0xFFFF6A3D)
@@ -35,57 +60,108 @@ private val Mint = Color(0xFFB9D5C5)
 
 @Composable
 fun CameraScreen() {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val executor = remember { Executors.newSingleThreadExecutor() }
+    var permissionGranted by remember { mutableStateOf(
+        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
+    ) }
     var preset by remember { mutableStateOf(CameraPreset.CLASSIC_DIGI) }
     var flash by remember { mutableStateOf(FlashMode.AUTO) }
     var front by remember { mutableStateOf(false) }
     var stamp by remember { mutableStateOf(true) }
     var zoom by remember { mutableFloatStateOf(1f) }
-    var shots by remember { mutableIntStateOf(0) }
-    var status by remember { mutableStateOf("READY · AI ENHANCEMENT ON") }
+    var status by remember { mutableStateOf("READY · AUTO ENHANCEMENT QUEUE") }
+    var shotCount by remember { mutableIntStateOf(0) }
+    var camera by remember { mutableStateOf<Camera?>(null) }
+    var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    val previewView = remember {
+        PreviewView(context).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        permissionGranted = granted
+        status = if (granted) "CAMERA READY" else "CAMERA PERMISSION REQUIRED"
+    }
+    val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) importPhoto(context, uri, preset, stamp, executor) { result -> status = result }
+    }
+
+    LaunchedEffect(Unit) {
+        if (!permissionGranted) permissionLauncher.launch(Manifest.permission.CAMERA)
+    }
+
+    LaunchedEffect(permissionGranted, front) {
+        if (!permissionGranted) return@LaunchedEffect
+        val providerFuture = ProcessCameraProvider.getInstance(context)
+        providerFuture.addListener({
+            try {
+                val provider = providerFuture.get()
+                provider.unbindAll()
+                val preview = Preview.Builder().build().also { it.surfaceProvider = previewView.surfaceProvider }
+                val capture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .build()
+                val selector = if (front) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                camera = provider.bindToLifecycle(lifecycleOwner, selector, preview, capture)
+                imageCapture = capture
+                status = if (front) "FRONT CAMERA READY" else "REAR CAMERA READY"
+            } catch (error: Exception) {
+                status = "CAMERA ERROR · ${error.localizedMessage ?: "UNAVAILABLE"}"
+            }
+        }, ContextCompat.getMainExecutor(context))
+    }
+
+    LaunchedEffect(zoom, camera) {
+        camera?.cameraControl?.setZoomRatio(zoom)
+    }
+    LaunchedEffect(flash, imageCapture) {
+        imageCapture?.flashMode = when (flash) {
+            FlashMode.AUTO -> ImageCapture.FLASH_MODE_AUTO
+            FlashMode.ON -> ImageCapture.FLASH_MODE_ON
+            FlashMode.OFF -> ImageCapture.FLASH_MODE_OFF
+        }
+    }
 
     MaterialTheme {
         Surface(Modifier.fillMaxSize(), color = Ink) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 14.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
-                        Text("FLASHCAM", color = Cream, fontSize = 22.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
-                        Text("POCKET DIGITAL CAMERA", color = Muted, fontSize = 8.sp, letterSpacing = 2.2.sp)
+                        Text("FLASHCAM", color = Cream, fontSize = 21.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
+                        Text("POCKET DIGITAL CAMERA", color = Muted, fontSize = 8.sp, letterSpacing = 2.sp)
                     }
                     Surface(shape = RoundedCornerShape(50), color = Color(0xFF203129), border = BorderStroke(1.dp, Color(0xFF3B6952))) {
-                        Row(Modifier.padding(horizontal = 10.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Box(Modifier.size(6.dp).clip(CircleShape).background(Mint))
-                            Spacer(Modifier.width(6.dp))
-                            Text("AI AUTO", color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text("AI AUTO", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    }
+                }
+
+                Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(20.dp)).background(Color(0xFF15191B))) {
+                    if (permissionGranted) {
+                        AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+                        Column(Modifier.align(Alignment.TopStart).padding(14.dp)) {
+                            Text("● LIVE", color = Signal, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(if (front) "FRONT LENS" else "REAR LENS", color = Cream, fontSize = 8.sp, letterSpacing = 1.5.sp)
+                        }
+                        Column(Modifier.align(Alignment.BottomStart).padding(15.dp)) {
+                            if (stamp) Text(SimpleDateFormat("dd MM ''yy", Locale.US).format(Date()), color = Color(0xFFFF995A), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                            Text(preset.displayName.uppercase(), color = Cream, fontSize = 9.sp, letterSpacing = 1.5.sp)
+                        }
+                    } else {
+                        Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text("CAMERA ACCESS NEEDED", color = Cream, fontWeight = FontWeight.Bold)
+                            Text("Allow camera permission to start the viewfinder.", color = Muted, fontSize = 12.sp)
+                            Text("GRANT ACCESS", Modifier.clickable { permissionLauncher.launch(Manifest.permission.CAMERA) }.padding(12.dp), color = Signal, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
 
-                val tint = when (preset) {
-                    CameraPreset.CLASSIC_DIGI -> Color(0xFF526B61)
-                    CameraPreset.Y2K_NIGHT -> Color(0xFF4B526E)
-                    CameraPreset.WARM_FILM -> Color(0xFF92704F)
-                    CameraPreset.COOL_RETRO -> Color(0xFF526F86)
-                }
-                Box(Modifier.fillMaxWidth().aspectRatio(0.91f).clip(RoundedCornerShape(22.dp)).background(Brush.linearGradient(listOf(tint, Color(0xFF1D2224), Color(0xFF101315))))) {
-                    // Placeholder artwork. CameraX's live PreviewView is added in Step 3.
-                    Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(tint.copy(alpha = 0.42f), Color.Transparent, Color(0xFF080A0B)))))
-                    Column(Modifier.align(Alignment.TopStart).padding(15.dp)) {
-                        Text("● REC", color = Signal, fontFamily = FontFamily.Monospace, fontSize = 10.sp)
-                        Text(if (front) "FRONT LENS" else "REAR LENS", color = Cream.copy(alpha = 0.8f), fontSize = 8.sp, letterSpacing = 1.5.sp)
-                    }
-                    Text("FLASHCAM", Modifier.align(Alignment.Center), color = Cream.copy(alpha = 0.16f), fontSize = 27.sp, fontWeight = FontWeight.Black, letterSpacing = 6.sp)
-                    Column(Modifier.align(Alignment.BottomStart).padding(16.dp)) {
-                        if (stamp) Text("04 12 '26", color = Color(0xFFFF9A58), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 19.sp)
-                        Text("${preset.displayName.uppercase()} · ${String.format(Locale.US, "%.1f", zoom)}X", color = Cream.copy(alpha = 0.8f), fontSize = 8.sp, letterSpacing = 1.5.sp)
-                    }
-                    Text("●", Modifier.align(Alignment.TopEnd).padding(16.dp), color = if (front) Muted else Signal, fontSize = 10.sp)
-                }
-
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("CAMERA PROFILE", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
-                    Text("01 / 04", color = Signal, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
-                }
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                Text("CAMERA PROFILE", color = Muted, fontSize = 10.sp, letterSpacing = 2.sp, fontWeight = FontWeight.Bold)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     CameraPreset.entries.forEach { item ->
                         val label = when (item) {
                             CameraPreset.CLASSIC_DIGI -> "DIGI"
@@ -93,63 +169,106 @@ fun CameraScreen() {
                             CameraPreset.WARM_FILM -> "FILM"
                             CameraPreset.COOL_RETRO -> "COOL"
                         }
-                        Surface(Modifier.weight(1f).clickable { preset = item }, shape = RoundedCornerShape(10.dp), color = if (preset == item) Signal else Panel, border = if (preset == item) null else BorderStroke(1.dp, PanelRaised)) {
-                            Text(label, Modifier.padding(vertical = 12.dp, horizontal = 3.dp), color = if (preset == item) Ink else Cream, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, letterSpacing = 1.sp)
+                        Surface(Modifier.weight(1f).clickable { preset = item }, shape = RoundedCornerShape(9.dp), color = if (preset == item) Signal else Panel, border = if (preset == item) null else BorderStroke(1.dp, Raised)) {
+                            Text(label, Modifier.padding(vertical = 10.dp), color = if (preset == item) Ink else Cream, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                         }
                     }
                 }
 
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("ZOOM", color = Muted, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                    Text("ZOOM", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
                     Slider(zoom, { zoom = it }, valueRange = 1f..4f, modifier = Modifier.weight(1f).padding(horizontal = 8.dp))
-                    Text(String.format(Locale.US, "%.1fx", zoom), color = Cream, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                    Text(String.format(Locale.US, "%.1fx", zoom), color = Cream, fontFamily = FontFamily.Monospace, fontSize = 11.sp)
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Setting("FLASH", flash.name, flash != FlashMode.OFF) {
+                    Setting("FLASH", flash.name) {
                         flash = when (flash) { FlashMode.AUTO -> FlashMode.ON; FlashMode.ON -> FlashMode.OFF; FlashMode.OFF -> FlashMode.AUTO }
                     }
-                    Setting("DATE", if (stamp) "ON" else "OFF", stamp) { stamp = !stamp }
-                    Setting("CAMERA", if (front) "FRONT" else "REAR", false) { front = !front }
+                    Setting("DATE", if (stamp) "ON" else "OFF") { stamp = !stamp }
+                    Setting("CAMERA", if (front) "FRONT" else "REAR") { front = !front }
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.width(74.dp).clickable { status = "GALLERY IMPORT · COMING IN STEP 4" }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(Modifier.size(48.dp), shape = CircleShape, color = PanelRaised) {
-                            Box(contentAlignment = Alignment.Center) { Text("▧", color = Cream, fontSize = 22.sp) }
-                        }
-                        Spacer(Modifier.height(5.dp))
-                        Text("GALLERY", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
+                    Column(Modifier.width(76.dp).clickable { galleryLauncher.launch(ActivityResultContracts.PickVisualMedia.ImageOnly) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(Modifier.size(46.dp), shape = RoundedCornerShape(12.dp), color = Raised) { Box(contentAlignment = Alignment.Center) { Text("▧", color = Cream, fontSize = 22.sp) } }
+                        Text("IMPORT", color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(Modifier.size(76.dp).clickable { shots++; status = "SHOT $shots · QUEUED FOR AI ENHANCEMENT" }, shape = CircleShape, color = Cream, border = BorderStroke(5.dp, Signal)) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Surface(Modifier.size(54.dp), shape = CircleShape, color = Cream, border = BorderStroke(1.dp, Ink)) {}
+                        Surface(Modifier.size(70.dp).clickable {
+                            val capture = imageCapture
+                            if (capture == null) {
+                                status = "CAMERA NOT READY"
+                            } else {
+                                status = "CAPTURING…"
+                                val temp = File(context.cacheDir, "flashcam_${System.currentTimeMillis()}.jpg")
+                                val options = ImageCapture.OutputFileOptions.Builder(temp).build()
+                                capture.takePicture(options, executor, object : ImageCapture.OnImageSavedCallback {
+                                    override fun onImageSaved(output: ImageCapture.OutputFileResults) {
+                                        try {
+                                            val original = BitmapFactory.decodeFile(temp.absolutePath) ?: error("Unable to decode captured image")
+                                            val processed = CameraImageProcessor.process(original, preset, stamp)
+                                            val uri = MediaStorePhotoSaver.save(context, processed, "FlashCam_${System.currentTimeMillis()}.jpg")
+                                            enqueueEnhancement(context, uri)
+                                            original.recycle()
+                                            processed.recycle()
+                                            temp.delete()
+                                            shotCount += 1
+                                            status = "SAVED · AI ENHANCEMENT QUEUED"
+                                        } catch (error: Exception) {
+                                            status = "SAVE FAILED · ${error.localizedMessage ?: "TRY AGAIN"}"
+                                        }
+                                    }
+                                    override fun onError(exception: ImageCaptureException) {
+                                        status = "CAPTURE FAILED · ${exception.message}"
+                                    }
+                                })
                             }
+                        }, shape = CircleShape, color = Cream, border = BorderStroke(5.dp, Signal)) {
+                            Box(contentAlignment = Alignment.Center) { Surface(Modifier.size(48.dp), shape = CircleShape, color = Cream, border = BorderStroke(1.dp, Ink)) {} }
                         }
-                        Spacer(Modifier.height(5.dp))
-                        Text("SHUTTER", color = Cream, fontSize = 9.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
+                        Text("SHUTTER", color = Cream, fontSize = 8.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold)
                     }
-                    Column(Modifier.width(74.dp).clickable { status = "LAST SHOTS · COMING IN STEP 3" }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(Modifier.size(48.dp), shape = RoundedCornerShape(12.dp), color = PanelRaised) {
-                            Box(contentAlignment = Alignment.Center) { Text(shots.toString().padStart(2, '0'), color = Mint, fontFamily = FontFamily.Monospace, fontSize = 17.sp) }
-                        }
-                        Spacer(Modifier.height(5.dp))
-                        Text("ROLL", color = Muted, fontSize = 9.sp, letterSpacing = 1.sp)
+                    Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Surface(Modifier.size(46.dp), shape = RoundedCornerShape(12.dp), color = Raised) { Box(contentAlignment = Alignment.Center) { Text(shotCount.toString().padStart(2, '0'), color = Mint, fontFamily = FontFamily.Monospace, fontSize = 17.sp) } }
+                        Text("SAVED", color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
                     }
                 }
-                Text(status, Modifier.fillMaxWidth(), color = Mint, fontFamily = FontFamily.Monospace, fontSize = 9.sp, letterSpacing = 1.sp, textAlign = TextAlign.Center)
+                Text(status, Modifier.fillMaxWidth(), color = Mint, fontFamily = FontFamily.Monospace, fontSize = 8.sp, textAlign = TextAlign.Center, maxLines = 2)
             }
         }
     }
 }
 
 @Composable
-private fun Setting(title: String, value: String, active: Boolean, onClick: () -> Unit) {
-    Surface(Modifier.clickable(onClick = onClick), shape = RoundedCornerShape(10.dp), color = Panel, border = BorderStroke(1.dp, if (active) Signal.copy(alpha = 0.65f) else PanelRaised)) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 9.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            Text(title, color = Muted, fontSize = 8.sp, letterSpacing = 1.3.sp)
-            Text(value, color = if (active) Signal else Cream, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+private fun Setting(title: String, value: String, onClick: () -> Unit) {
+    Surface(Modifier.clickable(onClick = onClick), shape = RoundedCornerShape(9.dp), color = Panel, border = BorderStroke(1.dp, Raised)) {
+        Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(title, color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
+            Text(value, color = Cream, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+        }
+    }
+}
+
+private fun enqueueEnhancement(context: Context, uri: Uri) {
+    val request = OneTimeWorkRequestBuilder<EnhancementWorker>()
+        .setInputData(Data.Builder().putString(EnhancementWorker.KEY_IMAGE_URI, uri.toString()).build())
+        .build()
+    WorkManager.getInstance(context).enqueue(request)
+}
+
+private fun importPhoto(context: Context, uri: Uri, preset: CameraPreset, stamp: Boolean, executor: Executor, onStatus: (String) -> Unit) {
+    executor.execute {
+        try {
+            val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: error("Unable to open selected image")
+            val processed = CameraImageProcessor.process(bitmap, preset, stamp)
+            val saved = MediaStorePhotoSaver.save(context, processed, "FlashCam_Import_${System.currentTimeMillis()}.jpg")
+            enqueueEnhancement(context, saved)
+            bitmap.recycle()
+            processed.recycle()
+            ContextCompat.getMainExecutor(context).execute { onStatus("IMPORT SAVED · AI ENHANCEMENT QUEUED") }
+        } catch (error: Exception) {
+            ContextCompat.getMainExecutor(context).execute { onStatus("IMPORT FAILED · ${error.localizedMessage ?: "TRY AGAIN"}") }
         }
     }
 }
