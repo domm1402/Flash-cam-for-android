@@ -3,6 +3,7 @@ package com.flashcam.app.ui.camera
 import android.Manifest
 import android.content.Context
 import android.graphics.BitmapFactory
+import android.content.Intent
 import android.net.Uri
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -43,6 +44,7 @@ import androidx.work.WorkManager
 import com.flashcam.app.data.ai.EnhancementWorker
 import com.flashcam.app.data.gallery.MediaStorePhotoSaver
 import com.flashcam.app.data.presets.CameraImageProcessor
+import com.flashcam.app.ui.gallery.GalleryActivity
 import com.flashcam.app.domain.model.CameraPreset
 import com.flashcam.app.domain.model.FlashMode
 import java.io.File
@@ -268,7 +270,7 @@ fun CameraScreen() {
                         }
                         Text("SHUTTER", color = Cream, fontSize = 8.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold)
                     }
-                    Column(Modifier.width(76.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.width(76.dp).clickable { context.startActivity(Intent(context, GalleryActivity::class.java)) }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Surface(Modifier.size(46.dp), shape = RoundedCornerShape(12.dp), color = Raised) { Box(contentAlignment = Alignment.Center) { Text(shotCount.toString().padStart(2, '0'), color = Mint, fontFamily = FontFamily.Monospace, fontSize = 17.sp) } }
                         Text("SAVED", color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
                     }
