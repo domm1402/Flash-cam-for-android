@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -69,6 +70,9 @@ fun CameraScreen() {
     val haptics = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
+    DisposableEffect(executor) {
+        onDispose { executor.shutdown() }
+    }
     val preferences = remember { context.getSharedPreferences("flashcam_preferences", Context.MODE_PRIVATE) }
     var permissionGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -249,7 +253,7 @@ fun CameraScreen() {
                         Text("IMPORT", color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(Modifier.size(70.dp).clickable {
+                        Surface(Modifier.size(70.dp).clickable(role = Role.Button) {
                             haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             val capture = imageCapture
                             if (capture == null) {
@@ -294,7 +298,7 @@ fun CameraScreen() {
                         }
                         Text("SHUTTER", color = Cream, fontSize = 8.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.Bold)
                     }
-                    Column(Modifier.width(76.dp).clickable { context.startActivity(Intent(context, GalleryActivity::class.java)) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Column(Modifier.width(76.dp).clickable(role = Role.Button) { context.startActivity(Intent(context, GalleryActivity::class.java)) }, horizontalAlignment = Alignment.CenterHorizontally) {
                         Surface(Modifier.size(46.dp), shape = RoundedCornerShape(12.dp), color = Raised) { Box(contentAlignment = Alignment.Center) { Text(shotCount.toString().padStart(2, '0'), color = Mint, fontFamily = FontFamily.Monospace, fontSize = 17.sp) } }
                         Text("SAVED", color = Muted, fontSize = 8.sp, letterSpacing = 1.sp)
                     }
