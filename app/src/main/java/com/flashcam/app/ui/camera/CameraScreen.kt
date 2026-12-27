@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.work.Constraints
 import androidx.work.Data
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import com.flashcam.app.data.ai.EnhancementWorker
@@ -163,6 +165,13 @@ fun CameraScreen() {
                 Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(20.dp)).background(Color(0xFF15191B))) {
                     if (permissionGranted) {
                         AndroidView(factory = { previewView }, modifier = Modifier.fillMaxSize())
+                        val previewTint = when (preset) {
+                            CameraPreset.CLASSIC_DIGI -> Color(0xFFB8C9A8)
+                            CameraPreset.Y2K_NIGHT -> Color(0xFF8797D0)
+                            CameraPreset.WARM_FILM -> Color(0xFFFFB66E)
+                            CameraPreset.COOL_RETRO -> Color(0xFF79B4D8)
+                        }
+                        Box(Modifier.fillMaxSize().background(previewTint.copy(alpha = 0.10f)))
                         Column(Modifier.align(Alignment.TopStart).padding(14.dp)) {
                             Text("● LIVE", color = Signal, fontFamily = FontFamily.Monospace, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             Text(if (front) "FRONT LENS" else "REAR LENS", color = Cream, fontSize = 8.sp, letterSpacing = 1.5.sp)
@@ -335,15 +344,17 @@ private fun handleEnhancementRequest(
 private fun enqueueEnhancement(context: Context, uri: Uri, preset: CameraPreset, consent: Boolean) {
     // The worker reads the saved MediaStore URI; the local edit remains available if cloud
     // processing is declined or the server is not configured.
-    val request = OneTimeWorkRequestBuilder<EnhancementWorker>()
+    val builder = OneTimeWorkRequestBuilder<EnhancementWorker>()
         .setInputData(Data.Builder()
             .putString(EnhancementWorker.KEY_IMAGE_URI, uri.toString())
             .putString(EnhancementWorker.KEY_PRESET, preset.name)
             .putString(EnhancementWorker.KEY_LIGHTING, "AUTO")
             .putBoolean(EnhancementWorker.KEY_CLOUD_CONSENT, consent)
             .build())
-        .build()
-    WorkManager.getInstance(context).enqueue(request)
+    if (consent) {
+        builder.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+    }
+    WorkManager.getInstance(context).enqueue(builder.build())
 }
 
 private fun importPhoto(
