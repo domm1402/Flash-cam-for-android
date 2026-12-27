@@ -14,6 +14,7 @@ android {
         targetSdk = 36
         versionCode = 1
         versionName = "0.1.0"
+        buildConfigField("String", "AI_API_BASE_URL", "\"" + (project.findProperty("AI_API_BASE_URL") ?: "") + "\"")
     }
 
     buildTypes {
@@ -36,10 +37,6 @@ android {
     }
     kotlinOptions {
         jvmTarget = "17"
-    }
-
-    defaultConfig {
-        buildConfigField("String", "AI_API_BASE_URL", "\"" + (project.findProperty("AI_API_BASE_URL") ?: "") + "\"")
     }
 
     buildFeatures {
