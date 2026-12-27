@@ -33,7 +33,7 @@ backend/         HTTPS AI endpoint contract and deployment notes
 - Android SDK 36
 - Android device/emulator with camera support
 
-The repository includes a GitHub Actions workflow that runs `gradle assembleDebug` on pushes and pull requests.
+The repository includes a GitHub Actions workflow that runs `gradle testDebugUnitTest assembleDebug` on pushes and pull requests, then uploads the debug APK artifact.
 
 ## AI backend setup
 
@@ -47,12 +47,12 @@ On first use, the app asks whether the user permits photo uploads to the configu
 - [x] Step 2 — retro Compose camera interface.
 - [x] Step 3 — CameraX live preview, capture, flash/zoom/camera controls, local preset processing, date stamp and MediaStore saving.
 - [x] Step 4 — Android Photo Picker import, Retrofit API contract, consent-gated WorkManager enhancement queue and local fallback.
-- [ ] Step 5 — recent-shot gallery browser and before/after viewer.
-- [ ] Step 6 — persistent camera settings and AI privacy controls.
-- [ ] Step 7 — enhancement job status, retry and failure recovery UI.
-- [ ] Step 8 — capture feedback, sound/haptics and richer preset tuning.
-- [ ] Step 9 — accessibility, lifecycle, memory and device compatibility polish.
-- [ ] Step 10 — automated tests, release build and installable APK validation.
+- [x] Step 5 — recent-shot gallery browser with photo opening.
+- [x] Step 6 — persistent camera settings and AI upload-consent controls.
+- [x] Step 7 — WorkManager enhancement queue status and retry for failed jobs.
+- [x] Step 8 — tactile shutter feedback and live preview preset tint.
+- [x] Step 9 — camera executor cleanup and basic control accessibility semantics.
+- [x] Step 10 — JUnit model tests, CI debug build and APK artifact upload workflow.
 
 ## Current limitations
 
