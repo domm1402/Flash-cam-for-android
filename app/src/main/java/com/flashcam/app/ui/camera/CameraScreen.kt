@@ -47,7 +47,6 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 
 private val Ink = Color(0xFF090A0C)
@@ -63,18 +62,24 @@ fun CameraScreen() {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
-    var permissionGranted by remember { mutableStateOf(
-        ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED
-    ) }
+    val preferences = remember { context.getSharedPreferences("flashcam_preferences", Context.MODE_PRIVATE) }
+    var permissionGranted by remember {
+        mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+    }
     var preset by remember { mutableStateOf(CameraPreset.CLASSIC_DIGI) }
     var flash by remember { mutableStateOf(FlashMode.AUTO) }
     var front by remember { mutableStateOf(false) }
     var stamp by remember { mutableStateOf(true) }
     var zoom by remember { mutableFloatStateOf(1f) }
-    var status by remember { mutableStateOf("READY · AUTO ENHANCEMENT QUEUE") }
+    var status by remember { mutableStateOf("READY · LOCAL LOOK + AI QUEUE") }
     var shotCount by remember { mutableIntStateOf(0) }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var imageCapture by remember { mutableStateOf<ImageCapture?>(null) }
+    var cloudConsent by remember { mutableStateOf(preferences.getBoolean("cloud_ai_consent", false)) }
+    var consentAsked by remember { mutableStateOf(preferences.getBoolean("cloud_ai_consent_asked", false)) }
+    var pendingEnhancementUri by remember { mutableStateOf<Uri?>(null) }
+    var showConsentDialog by remember { mutableStateOf(false) }
+
     val previewView = remember {
         PreviewView(context).apply {
             layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
@@ -88,7 +93,16 @@ fun CameraScreen() {
         status = if (granted) "CAMERA READY" else "CAMERA PERMISSION REQUIRED"
     }
     val galleryLauncher = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) importPhoto(context, uri, preset, stamp, executor) { result -> status = result }
+        if (uri != null) {
+            importPhoto(context, uri, preset, stamp, executor) { savedUri ->
+                shotCount += 1
+                status = "IMPORT SAVED · LOCAL LOOK APPLIED"
+                handleEnhancementRequest(savedUri, preset, cloudConsent, consentAsked, {
+                    pendingEnhancementUri = savedUri
+                    showConsentDialog = true
+                }) { queued -> status = queued }
+            }
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -117,7 +131,9 @@ fun CameraScreen() {
     }
 
     LaunchedEffect(zoom, camera) {
-        camera?.cameraControl?.setZoomRatio(zoom)
+        val state = camera?.cameraInfo?.zoomState?.value
+        val maxZoom = state?.maxZoomRatio ?: 4f
+        camera?.cameraControl?.setZoomRatio(zoom.coerceIn(1f, maxZoom))
     }
     LaunchedEffect(flash, imageCapture) {
         imageCapture?.flashMode = when (flash) {
@@ -129,14 +145,14 @@ fun CameraScreen() {
 
     MaterialTheme {
         Surface(Modifier.fillMaxSize(), color = Ink) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                     Column {
                         Text("FLASHCAM", color = Cream, fontSize = 21.sp, fontWeight = FontWeight.Black, letterSpacing = 3.sp)
                         Text("POCKET DIGITAL CAMERA", color = Muted, fontSize = 8.sp, letterSpacing = 2.sp)
                     }
                     Surface(shape = RoundedCornerShape(50), color = Color(0xFF203129), border = BorderStroke(1.dp, Color(0xFF3B6952))) {
-                        Text("AI AUTO", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                        Text(if (cloudConsent) "AI AUTO" else "AI READY", Modifier.padding(horizontal = 10.dp, vertical = 6.dp), color = Mint, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     }
                 }
 
@@ -200,6 +216,8 @@ fun CameraScreen() {
                             if (capture == null) {
                                 status = "CAMERA NOT READY"
                             } else {
+                                val selectedPreset = preset
+                                val addDateStamp = stamp
                                 status = "CAPTURING…"
                                 val temp = File(context.cacheDir, "flashcam_${System.currentTimeMillis()}.jpg")
                                 val options = ImageCapture.OutputFileOptions.Builder(temp).build()
@@ -207,20 +225,28 @@ fun CameraScreen() {
                                     override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                                         try {
                                             val original = BitmapFactory.decodeFile(temp.absolutePath) ?: error("Unable to decode captured image")
-                                            val processed = CameraImageProcessor.process(original, preset, stamp)
-                                            val uri = MediaStorePhotoSaver.save(context, processed, "FlashCam_${System.currentTimeMillis()}.jpg")
-                                            enqueueEnhancement(context, uri)
+                                            MediaStorePhotoSaver.save(context, original, "FlashCam_ORIGINAL_${System.currentTimeMillis()}.jpg")
+                                            val processed = CameraImageProcessor.process(original, selectedPreset, addDateStamp)
+                                            val savedUri = MediaStorePhotoSaver.save(context, processed, "FlashCam_${System.currentTimeMillis()}.jpg")
                                             original.recycle()
                                             processed.recycle()
                                             temp.delete()
-                                            shotCount += 1
-                                            status = "SAVED · AI ENHANCEMENT QUEUED"
+                                            ContextCompat.getMainExecutor(context).execute {
+                                                shotCount += 1
+                                                status = "SAVED · RETRO LOOK APPLIED"
+                                                handleEnhancementRequest(savedUri, selectedPreset, cloudConsent, consentAsked, {
+                                                    pendingEnhancementUri = savedUri
+                                                    showConsentDialog = true
+                                                }) { queued -> status = queued }
+                                            }
                                         } catch (error: Exception) {
-                                            status = "SAVE FAILED · ${error.localizedMessage ?: "TRY AGAIN"}"
+                                            ContextCompat.getMainExecutor(context).execute {
+                                                status = "SAVE FAILED · ${error.localizedMessage ?: "TRY AGAIN"}"
+                                            }
                                         }
                                     }
                                     override fun onError(exception: ImageCaptureException) {
-                                        status = "CAPTURE FAILED · ${exception.message}"
+                                        ContextCompat.getMainExecutor(context).execute { status = "CAPTURE FAILED · ${exception.message}" }
                                     }
                                 })
                             }
@@ -235,6 +261,42 @@ fun CameraScreen() {
                     }
                 }
                 Text(status, Modifier.fillMaxWidth(), color = Mint, fontFamily = FontFamily.Monospace, fontSize = 8.sp, textAlign = TextAlign.Center, maxLines = 2)
+
+                if (showConsentDialog) {
+                    AlertDialog(
+                        onDismissRequest = {
+                            showConsentDialog = false
+                            consentAsked = true
+                            preferences.edit().putBoolean("cloud_ai_consent_asked", true).apply()
+                            pendingEnhancementUri?.let { enqueueEnhancement(context, it, preset, false) }
+                            pendingEnhancementUri = null
+                        },
+                        title = { Text("Enable cloud AI enhancement?") },
+                        text = { Text("To enhance every photo with AI, FlashCam must upload a copy to your configured secure HTTPS enhancement server. Your original and local retro edit stay saved on this device. You can decline and keep local-only processing.") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                cloudConsent = true
+                                consentAsked = true
+                                preferences.edit().putBoolean("cloud_ai_consent", true).putBoolean("cloud_ai_consent_asked", true).apply()
+                                pendingEnhancementUri?.let { enqueueEnhancement(context, it, preset, true) }
+                                pendingEnhancementUri = null
+                                showConsentDialog = false
+                                status = "AI ENHANCEMENT QUEUED"
+                            }) { Text("ALLOW AI UPLOAD") }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = {
+                                cloudConsent = false
+                                consentAsked = true
+                                preferences.edit().putBoolean("cloud_ai_consent", false).putBoolean("cloud_ai_consent_asked", true).apply()
+                                pendingEnhancementUri?.let { enqueueEnhancement(context, it, preset, false) }
+                                pendingEnhancementUri = null
+                                showConsentDialog = false
+                                status = "LOCAL-ONLY MODE ENABLED"
+                            }) { Text("KEEP LOCAL ONLY") }
+                        }
+                    )
+                }
             }
         }
     }
@@ -250,25 +312,60 @@ private fun Setting(title: String, value: String, onClick: () -> Unit) {
     }
 }
 
-private fun enqueueEnhancement(context: Context, uri: Uri) {
+private fun handleEnhancementRequest(
+    uri: Uri,
+    selectedPreset: CameraPreset,
+    consent: Boolean,
+    consentAsked: Boolean,
+    requestConsent: () -> Unit,
+    onQueued: (String) -> Unit
+) {
+    if (!consentAsked) requestConsent()
+    else {
+        enqueueEnhancement(uri, selectedPreset, consent)
+        onQueued(if (consent) "AI ENHANCEMENT QUEUED" else "LOCAL-ONLY PHOTO SAVED")
+    }
+}
+
+private fun enqueueEnhancement(uri: Uri, preset: CameraPreset, consent: Boolean) {
+    // The worker reads the saved MediaStore URI; the local edit remains available if cloud
+    // processing is declined or the server is not configured.
+    val context = AppContextHolder.context ?: return
     val request = OneTimeWorkRequestBuilder<EnhancementWorker>()
-        .setInputData(Data.Builder().putString(EnhancementWorker.KEY_IMAGE_URI, uri.toString()).build())
+        .setInputData(Data.Builder()
+            .putString(EnhancementWorker.KEY_IMAGE_URI, uri.toString())
+            .putString(EnhancementWorker.KEY_PRESET, preset.name)
+            .putString(EnhancementWorker.KEY_LIGHTING, "AUTO")
+            .putBoolean(EnhancementWorker.KEY_CLOUD_CONSENT, consent)
+            .build())
         .build()
     WorkManager.getInstance(context).enqueue(request)
 }
 
-private fun importPhoto(context: Context, uri: Uri, preset: CameraPreset, stamp: Boolean, executor: Executor, onStatus: (String) -> Unit) {
+private object AppContextHolder {
+    var context: Context? = null
+}
+
+private fun importPhoto(
+    context: Context,
+    uri: Uri,
+    preset: CameraPreset,
+    stamp: Boolean,
+    executor: java.util.concurrent.Executor,
+    onSaved: (Uri) -> Unit
+) {
+    AppContextHolder.context = context.applicationContext
     executor.execute {
         try {
-            val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) } ?: error("Unable to open selected image")
+            val bitmap = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                ?: error("Unable to open selected image")
             val processed = CameraImageProcessor.process(bitmap, preset, stamp)
             val saved = MediaStorePhotoSaver.save(context, processed, "FlashCam_Import_${System.currentTimeMillis()}.jpg")
-            enqueueEnhancement(context, saved)
             bitmap.recycle()
             processed.recycle()
-            ContextCompat.getMainExecutor(context).execute { onStatus("IMPORT SAVED · AI ENHANCEMENT QUEUED") }
-        } catch (error: Exception) {
-            ContextCompat.getMainExecutor(context).execute { onStatus("IMPORT FAILED · ${error.localizedMessage ?: "TRY AGAIN"}") }
+            ContextCompat.getMainExecutor(context).execute { onSaved(saved) }
+        } catch (_: Exception) {
+            ContextCompat.getMainExecutor(context).execute { }
         }
     }
 }
