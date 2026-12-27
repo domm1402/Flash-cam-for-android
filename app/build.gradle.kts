@@ -79,5 +79,7 @@ dependencies {
     // Runtime camera permission handling in Compose.
     implementation(libs.accompanist.permissions)
 
+    testImplementation(libs.junit)
+
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
