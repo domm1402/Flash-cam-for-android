@@ -367,6 +367,7 @@ private fun enqueueEnhancement(context: Context, uri: Uri, preset: CameraPreset,
     // The worker reads the saved MediaStore URI; the local edit remains available if cloud
     // processing is declined or the server is not configured.
     val builder = OneTimeWorkRequestBuilder<EnhancementWorker>()
+        .addTag("flashcam-ai")
         .setInputData(Data.Builder()
             .putString(EnhancementWorker.KEY_IMAGE_URI, uri.toString())
             .putString(EnhancementWorker.KEY_PRESET, preset.name)
