@@ -13,6 +13,12 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.work.Constraints
+import androidx.work.NetworkType
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import com.flashcam.app.data.ai.EnhancementWorker
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -32,10 +38,12 @@ fun GalleryScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     var photos by remember { mutableStateOf<List<GalleryPhoto>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var jobs by remember { mutableStateOf<List<WorkInfo>>(emptyList()) }
 
     LaunchedEffect(Unit) {
         photos = withContext(Dispatchers.IO) { loadFlashCamPhotos(context) }
         loading = false
+        WorkManager.getInstance(context).getWorkInfosByTagFlow("flashcam-ai").collect { jobs = it }
     }
 
     Surface(Modifier.fillMaxSize(), color = Color(0xFF090A0C)) {
@@ -47,7 +55,24 @@ fun GalleryScreen(onBack: () -> Unit) {
                 }
                 Text("BACK", Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onBack).background(Color(0xFF22252A)).padding(horizontal = 14.dp, vertical = 9.dp), color = Color(0xFFFF6A3D), fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(12.dp))
+            if (jobs.isNotEmpty()) {
+                Surface(color = Color(0xFF17191D), shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("AI ENHANCEMENT QUEUE", color = Color(0xFFB9D5C5), fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                        jobs.take(3).forEach { job ->
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                                val label = job.outputData.getString(EnhancementWorker.KEY_STATUS) ?: job.state.name
+                                Text(label.replace('_', ' '), color = Color(0xFFF4F0E7), fontSize = 9.sp)
+                                if (job.state == WorkInfo.State.FAILED) {
+                                    Text("RETRY", Modifier.clickable { retryEnhancement(context, job) }.padding(5.dp), color = Color(0xFFFF6A3D), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             when {
                 loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFFFF6A3D)) }
                 photos.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -100,4 +125,15 @@ private fun loadFlashCamPhotos(context: android.content.Context): List<GalleryPh
         }
     }
     return photos
+}
+
+
+private fun retryEnhancement(context: android.content.Context, failed: WorkInfo) {
+    val builder = OneTimeWorkRequestBuilder<EnhancementWorker>()
+        .addTag("flashcam-ai")
+        .setInputData(failed.inputData)
+    if (failed.inputData.getBoolean(EnhancementWorker.KEY_CLOUD_CONSENT, false)) {
+        builder.setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+    }
+    WorkManager.getInstance(context).enqueue(builder.build())
 }
