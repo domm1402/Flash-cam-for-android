@@ -70,11 +70,11 @@ fun CameraScreen() {
     var permissionGranted by remember {
         mutableStateOf(ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
     }
-    var preset by remember { mutableStateOf(CameraPreset.CLASSIC_DIGI) }
-    var flash by remember { mutableStateOf(FlashMode.AUTO) }
-    var front by remember { mutableStateOf(false) }
-    var stamp by remember { mutableStateOf(true) }
-    var zoom by remember { mutableFloatStateOf(1f) }
+    var preset by remember { mutableStateOf(runCatching { CameraPreset.valueOf(preferences.getString("preset", CameraPreset.CLASSIC_DIGI.name) ?: CameraPreset.CLASSIC_DIGI.name) }.getOrDefault(CameraPreset.CLASSIC_DIGI)) }
+    var flash by remember { mutableStateOf(runCatching { FlashMode.valueOf(preferences.getString("flash", FlashMode.AUTO.name) ?: FlashMode.AUTO.name) }.getOrDefault(FlashMode.AUTO)) }
+    var front by remember { mutableStateOf(preferences.getBoolean("front_camera", false)) }
+    var stamp by remember { mutableStateOf(preferences.getBoolean("date_stamp", true)) }
+    var zoom by remember { mutableFloatStateOf(preferences.getFloat("zoom", 1f)) }
     var status by remember { mutableStateOf("READY · LOCAL LOOK + AI QUEUE") }
     var shotCount by remember { mutableIntStateOf(0) }
     var camera by remember { mutableStateOf<Camera?>(null) }
@@ -83,6 +83,16 @@ fun CameraScreen() {
     var consentAsked by remember { mutableStateOf(preferences.getBoolean("cloud_ai_consent_asked", false)) }
     var pendingEnhancementUri by remember { mutableStateOf<Uri?>(null) }
     var showConsentDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(preset, flash, front, stamp, zoom) {
+        preferences.edit()
+            .putString("preset", preset.name)
+            .putString("flash", flash.name)
+            .putBoolean("front_camera", front)
+            .putBoolean("date_stamp", stamp)
+            .putFloat("zoom", zoom)
+            .apply()
+    }
 
     val previewView = remember {
         PreviewView(context).apply {
@@ -218,6 +228,16 @@ fun CameraScreen() {
                     }
                     Setting("DATE", if (stamp) "ON" else "OFF") { stamp = !stamp }
                     Setting("CAMERA", if (front) "FRONT" else "REAR") { front = !front }
+                    Setting("AI", if (cloudConsent) "ON" else "OFF") {
+                        if (cloudConsent) {
+                            cloudConsent = false
+                            preferences.edit().putBoolean("cloud_ai_consent", false).apply()
+                        } else {
+                            consentAsked = false
+                            preferences.edit().putBoolean("cloud_ai_consent_asked", false).apply()
+                            showConsentDialog = true
+                        }
+                    }
                 }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
