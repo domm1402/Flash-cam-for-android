@@ -38,6 +38,10 @@ android {
         jvmTarget = "17"
     }
 
+    defaultConfig {
+        buildConfigField("String", "AI_API_BASE_URL", "\"" + (project.findProperty("AI_API_BASE_URL") ?: "") + "\"")
+    }
+
     buildFeatures {
         compose = true
         buildConfig = true
