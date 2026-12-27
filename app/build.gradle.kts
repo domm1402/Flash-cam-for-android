@@ -66,12 +66,13 @@ dependencies {
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
 
-    // Secure backend client for queued AI enhancement requests.
+    // Secure backend client and durable background AI enhancement queue.
     implementation(libs.retrofit)
     implementation(libs.retrofit.converter.moshi)
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.androidx.work.runtime)
 
     // Runtime camera permission handling in Compose.
     implementation(libs.accompanist.permissions)
