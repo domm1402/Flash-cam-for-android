@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -64,6 +66,7 @@ private val Mint = Color(0xFFB9D5C5)
 @Composable
 fun CameraScreen() {
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val executor = remember { Executors.newSingleThreadExecutor() }
     val preferences = remember { context.getSharedPreferences("flashcam_preferences", Context.MODE_PRIVATE) }
@@ -247,6 +250,7 @@ fun CameraScreen() {
                     }
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Surface(Modifier.size(70.dp).clickable {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                             val capture = imageCapture
                             if (capture == null) {
                                 status = "CAMERA NOT READY"
